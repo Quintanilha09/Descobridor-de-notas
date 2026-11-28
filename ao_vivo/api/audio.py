@@ -147,6 +147,16 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         q = parse_qs(urlparse(self.path).query)
         u = (q.get("u") or [""])[0]
+        if (q.get("diag") or ["0"])[0] == "1":  # diagnóstico da busca
+            url = "https://www.youtube.com/results?hl=pt&gl=BR&search_query=" + quote(u)
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Cookie": "CONSENT=YES+1; SOCS=CAI"})
+            try:
+                r = urllib.request.urlopen(req, timeout=12)
+                h = r.read().decode("utf-8", "ignore")
+                return self._json(200, {"url": r.geturl(), "len": len(h), "ids": re.findall(r'"videoId":"([\w-]{11})"', h)[:5],
+                                        "contentIds": re.findall(r'"contentId":"([\w-]{11})"', h)[:5], "inicio": h[:300]})
+            except Exception as e:
+                return self._json(200, {"erro": str(e)[:300]})
         so_info = (q.get("info") or ["0"])[0] == "1"
         try:
             data, meta = baixar(u, so_info)
