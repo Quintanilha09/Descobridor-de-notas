@@ -1,5 +1,5 @@
 // Funciona offline depois da primeira visita.
-const CACHE = "cifra-v5";
+const CACHE = "cifra-v6";
 const FILES = ["./", "./index.html", "./motor.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./fonts/archivo-latin.woff2", "./fonts/archivo-latin-ext.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
