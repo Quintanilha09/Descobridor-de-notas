@@ -43,18 +43,35 @@ def spotify_busca(url):
     return f"{artista} {titulo}".strip()
 
 
+def busca_youtube(q):
+    """primeiro vídeo da busca do YouTube, lendo a página de resultados (mais estável que a busca do yt-dlp em datacenter)"""
+    url = "https://www.youtube.com/results?hl=pt&gl=BR&search_query=" + quote(q)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "pt-BR,en;q=0.8",
+                                               "Cookie": "CONSENT=YES+1; SOCS=CAI"})
+    try:
+        html = urllib.request.urlopen(req, timeout=12).read().decode("utf-8", "ignore")
+    except Exception:
+        return None
+    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html) or re.search(r'"videoId":"([\w-]{11})"', html)
+    return "https://www.youtube.com/watch?v=" + m.group(1) if m else None
+
+
+def busca_ou_ytsearch(q):
+    return busca_youtube(q) or "ytsearch1:" + q
+
+
 def alvo(u):
     u = u.strip()
     if not u:
         raise Falha("vazio", "Cole um link do YouTube ou do Spotify.", 400)
     if not re.match(r"https?://", u):
-        return "ytsearch1:" + u, u  # texto livre: busca no YouTube
+        return busca_ou_ytsearch(u), u  # texto livre: busca no YouTube
     host = urlparse(u).netloc.lower()
     if "spotify.com" in host:
         if "/track/" not in u:
             raise Falha("spotify", "Use o link de uma música do Spotify (não de playlist ou álbum).")
         q = spotify_busca(u)
-        return "ytsearch1:" + q + " audio", q
+        return busca_ou_ytsearch(q), q
     if any(h in host for h in ("youtube.com", "youtu.be", "music.youtube.com")):
         return u, None
     raise Falha("link", "Só aceito links do YouTube ou do Spotify.", 400)
@@ -93,7 +110,9 @@ def baixar(u, so_info=False):
             raise Falha("bloqueado", "O YouTube bloqueou o download pelo servidor.", 503)
         if re.search(r"private|unavailable|removed", txt, re.I):
             raise Falha("indisponivel", "Esse vídeo está privado ou indisponível.")
-        raise Falha("falha", "Não consegui baixar esse áudio.", 502)
+        f = Falha("falha", "Não consegui baixar esse áudio.", 502)
+        f.detalhe = txt[:300]
+        raise f
     arqs = glob.glob(os.path.join(tmp, "a.*"))
     if not arqs:
         raise Falha("falha", "Não consegui baixar esse áudio.", 502)
@@ -132,7 +151,7 @@ class handler(BaseHTTPRequestHandler):
         try:
             data, meta = baixar(u, so_info)
         except Falha as f:
-            return self._json(f.status, {"erro": f.msg, "codigo": f.codigo})
+            return self._json(f.status, {"erro": f.msg, "codigo": f.codigo, "detalhe": getattr(f, "detalhe", "")})
         except Exception as e:
             return self._json(500, {"erro": "Erro no servidor.", "codigo": "interno", "detalhe": str(e)[:300]})
         if so_info:
