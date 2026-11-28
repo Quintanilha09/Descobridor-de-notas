@@ -113,6 +113,10 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
 .btn:active{transform:scale(.97)}
 .btn:disabled{opacity:.45;cursor:default;transform:none}
 .btn.sq{width:40px;padding:0}
+#capsug{grid-column:1/-1}
+#capchips{flex-wrap:wrap}
+.btn.chip{height:36px;font-size:14px}
+.btn.chip.on{background:var(--cobalt);color:var(--on-cobalt);border-color:transparent}
 #tval{min-width:36px;text-align:center;font-weight:700;font-size:16px;color:var(--ink)}
 
 /* piso de ladrilhos */
@@ -232,6 +236,10 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
         <span class="ctl"><select id="perline"><option>4</option><option>2</option><option>8</option></select></span></label>
       <div class="field">Transpor
         <span class="ctl"><button id="tdown" class="btn sq" type="button" aria-label="Meio tom abaixo">−</button><b id="tval" aria-live="polite">0</b><button id="tup" class="btn sq" type="button" aria-label="Meio tom acima">+</button></span></div>
+      <label class="field">Capotraste
+        <span class="ctl"><select id="capo"><option value="0">Sem capotraste</option><option value="1">1ª casa</option><option value="2">2ª casa</option><option value="3">3ª casa</option><option value="4">4ª casa</option><option value="5">5ª casa</option><option value="6">6ª casa</option><option value="7">7ª casa</option><option value="8">8ª casa</option><option value="9">9ª casa</option></select></span></label>
+      <div class="field capo-sug" id="capsug" hidden>Formas fáceis para esta música
+        <span class="ctl" id="capchips"></span></div>
     </div>
   </details>
 
@@ -276,7 +284,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
   let view = "tiles";
   try { if (localStorage.getItem("cv-view") === "text") view = "text"; } catch (e) {}
 
-  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose, simple: $("detail").value === "simple", keyPrior: $("detail").value === "simple" ? 0.05 : 0 });
+  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose, capo: +$("capo").value, simple: $("detail").value === "simple", keyPrior: $("detail").value === "simple" ? 0.05 : 0 });
   const setMsg = t => { $("msg").textContent = t || ""; };
   const fmt = s => { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
   const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -334,7 +342,8 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
   function summary() {
     const b = $("bpm").value ? $("bpm").value + " BPM" : "BPM automático";
     const t = transpose ? (transpose > 0 ? "+" : "") + transpose + " semitons" : "tom original";
-    $("adjsum").textContent = ($("detail").value === "simple" ? "Simples" : "Completa") + " · " + b.replace("BPM automático", "BPM auto") + " · " + $("bpb").value + "/4 · " + t;
+    const cp = +$("capo").value ? " · capo " + $("capo").value : "";
+    $("adjsum").textContent = ($("detail").value === "simple" ? "Simples" : "Completa") + " · " + b.replace("BPM automático", "BPM auto") + " · " + $("bpb").value + "/4 · " + t + cp;
     $("fbpb").textContent = $("bpb").value + "/4";
     $("beats").replaceChildren(...Array.from({ length: +$("bpb").value }, () => document.createElement("span")));
   }
@@ -352,8 +361,23 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
     live = final || !n ? null : { filled: c.bars[n - 1].filter(Boolean).length, at: performance.now(), beat: 60 / an.bpm };
     $("nbars").textContent = n;
     $("tempo").textContent = Math.round(an.bpm) + ($("bpm").value ? "" : "");
-    $("key").textContent = "Tom " + c.keyName + (Math.abs(an.tuningCents) >= 10 ? " · afinação " + (an.tuningCents > 0 ? "+" : "−") + Math.abs(an.tuningCents) + " cents" : "");
+    $("key").textContent = "Tom " + c.keyName + (c.capo ? " · capo " + c.capo + ", forma de " + c.shapeName : "") + (Math.abs(an.tuningCents) >= 10 ? " · afinação " + (an.tuningCents > 0 ? "+" : "−") + Math.abs(an.tuningCents) + " cents" : "");
+    capoChips(an, o);
     $("state").innerHTML = final ? '<b class="ok">Revisada</b> com a gravação inteira.' : "<b>Ao vivo.</b> Os últimos compassos ainda podem mudar.";
+  }
+
+  // sugere casas de capotraste que deixam a música só com formas abertas (G, C, D, Em, Am…)
+  function capoChips(an, o) {
+    const sug = Motor.suggestCapo(an, o).filter(x => x.easy >= 0.6).slice(0, 3);
+    $("capsug").hidden = !sug.length;
+    $("capchips").replaceChildren(...sug.map(x => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn chip" + (x.capo === o.capo ? " on" : "");
+      b.textContent = (x.capo ? "Capo " + x.capo : "Sem capo") + " · forma de " + x.shape;
+      b.title = Math.round(x.easy * 100) + "% da música com formas abertas";
+      b.addEventListener("click", () => { $("capo").value = x.capo; summary(); render(!recording); });
+      return b;
+    }));
   }
 
   function showChord(name) {
@@ -367,7 +391,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
 
   function tick() {
     if (!recording || !eng) return;
-    const cur = eng.current(undefined, opts().simple);
+    const o0 = opts(), cur = eng.current(undefined, o0.simple, o0.transpose - o0.capo);
     showChord(cur.name);
     $("conf").style.width = Math.round(cur.conf * 100) + "%";
     const fr = eng.frames[eng.frames.length - 1];
@@ -465,7 +489,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
     } finally { $("prog").hidden = true; ev.target.value = ""; $("stt").textContent = "Parado"; }
   });
 
-  for (const id of ["bpm", "bpb", "perline", "detail"]) $(id).addEventListener("change", () => { summary(); eng ? render(!recording) : sample(); });
+  for (const id of ["bpm", "bpb", "perline", "detail", "capo"]) $(id).addEventListener("change", () => { summary(); eng ? render(!recording) : sample(); });
   const tset = d => { transpose = Math.max(-11, Math.min(11, transpose + d)); $("tval").textContent = (transpose > 0 ? "+" : "") + transpose; summary(); if (eng) render(!recording); };
   $("tup").addEventListener("click", () => tset(1));
   $("tdown").addEventListener("click", () => tset(-1));

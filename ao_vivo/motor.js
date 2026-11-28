@@ -195,13 +195,13 @@
     }
 
     /** acorde atual (baixa latência), para o display grande */
-    current(names = PC_MIX, simple = false) {
+    current(names = PC_MIX, simple = false, shift = 0) {
       const L = this.liveLabel;
       if (L === N_STATE || !this.frames.length) return { name: "—", conf: 0 };
-      const { root, q } = LABELS[L];
+      const { q } = LABELS[L], root = (LABELS[L].root + shift + 120) % 12;
       const b = new Float64Array(12);
       for (const f of this.frames.slice(-6)) for (let i = 0; i < 12; i++) b[i] += f.bass[i];
-      const bass = this._bassOf(b, L, 0.4);
+      const bp = this._bassOf(b, L, 0.4), bass = (bp + shift + 120) % 12;
       const sv = this.frames[this.frames.length - 1].s;
       const sorted = Array.from(sv.slice(0, N_STATE)).sort((x, y) => y - x);
       if (simple) return { name: chordName(root, SIMPLE_Q[q], -1, names), conf: Math.max(0, Math.min(1, (Array.from(this.frames[this.frames.length - 1].s.slice(0, N_STATE)).sort((x, y) => y - x).slice(0, 2).reduce((a, b) => a - b)) * 10)) };
@@ -384,7 +384,9 @@
 
   /** monta a cifra em texto a partir de um acorde por tempo */
   function buildCifra(an, opts = {}) {
-    const bpb = opts.beatsPerBar || 4, perLine = opts.barsPerLine || 4, shift = opts.transpose || 0;
+    const bpb = opts.beatsPerBar || 4, perLine = opts.barsPerLine || 4, capo = opts.capo || 0;
+    // tom real = original + transposição; a cifra escrita é a forma com capotraste (real − capo)
+    const real = opts.transpose || 0, shift = real - capo;
     const names = namesForKey(an.key, shift);
     const simple = !!opts.simple;
     const lab = an.perBeat.map(pb => pb.L === N_STATE ? "N"
@@ -448,14 +450,37 @@
       out.push(lines[i].txt + (j > i ? `  (${j - i + 1}x)` : ""));
       i = j + 1;
     }
-    const kr = (an.key.r + shift + 12) % 12;
-    const keyName = names[kr] + (an.key.minor ? "m" : "");
+    const m = an.key.minor ? "m" : "";
+    const rn = namesForKey(an.key, real);
+    const keyName = rn[(an.key.r + real + 120) % 12] + m;
+    const shapeName = names[(an.key.r + shift + 120) % 12] + m;
     const head = [
-      `Tom: ${keyName}`,
-      `Andamento aproximado ${Math.round(an.bpm)} BPM, compasso ${bpb}/4` + (shift ? `, transposto ${shift > 0 ? "+" : ""}${shift} semitons` : ""),
+      `Tom: ${keyName}` + (capo ? ` (forma de ${shapeName})` : ""),
+      ...(capo ? [`Capotraste na ${capo}ª casa`] : []),
+      `Andamento aproximado ${Math.round(an.bpm)} BPM, compasso ${bpb}/4` + (real ? `, transposto ${real > 0 ? "+" : ""}${real} semitons` : ""),
       "",
     ];
-    return { text: head.join("\n") + out.join("\n") + "\n", bars, keyName };
+    return { text: head.join("\n") + out.join("\n") + "\n", bars, keyName, shapeName, capo };
+  }
+
+  // formas abertas que qualquer violonista toca sem pestana
+  const EASY = new Set(["C", "D", "E", "G", "A", "Am", "Em", "Dm", "C7", "D7", "E7", "G7", "A7", "B7", "Am7", "Em7", "Dm7", "Dsus4", "Asus4", "Esus4", "C7M", "D7M", "G7M", "A7M", "Esus4"]);
+  /** melhores casas de capotraste (0 a 7) para tocar a música com formas fáceis */
+  function suggestCapo(an, opts = {}) {
+    const real = opts.transpose || 0, count = new Map(); let tot = 0;
+    for (const pb of an.perBeat) if (pb.L !== N_STATE) { count.set(pb.L, (count.get(pb.L) || 0) + 1); tot++; }
+    if (!tot) return [];
+    const out = [];
+    for (let capo = 0; capo <= 7; capo++) {
+      let easy = 0;
+      for (const [L, c] of count) {
+        const r = (LABELS[L].root + real - capo + 120) % 12, q = opts.simple ? SIMPLE_Q[LABELS[L].q] : LABELS[L].q;
+        if (EASY.has(PC_SHARP[r] + SUF[q]) || EASY.has(PC_SHARP[r] + SUF[SIMPLE_Q[q]])) easy += c;
+      }
+      const m = an.key.minor ? "m" : "";
+      out.push({ capo, easy: easy / tot, shape: PC_SHARP[(an.key.r + real - capo + 120) % 12] + m, score: easy / tot - 0.02 * capo });
+    }
+    return out.sort((a, b) => b.score - a.score);
   }
 
   function encodeWav(chunks, rate) {
@@ -470,6 +495,6 @@
     return buf;
   }
 
-  const API = { Engine, buildCifra, LABELS, N_STATE, chordName, PC_MIX, keyBias };
+  const API = { Engine, buildCifra, suggestCapo, LABELS, N_STATE, chordName, PC_MIX, keyBias };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.Motor = API;
 })(typeof window !== "undefined" ? window : globalThis);
