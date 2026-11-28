@@ -1,0 +1,7 @@
+librosa>=0.10
+soundfile
+numpy
+scipy
+yt-dlp
+# opcional, para separar instrumentos (melhora baixo/inversões em mixagens reais):
+# demucs

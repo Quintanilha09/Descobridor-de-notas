@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cifra ao vivo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f7b5f">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: uma coluna de ferramenta; o acorde atual em destaque, a cifra crescendo embaixo */
+:root{
+  --bg:#f5f6f2; --panel:#ffffff; --fg:#1b1f1c; --mut:#69736c; --line:#dde2dc;
+  --accent:#0f7b5f; --accent-fg:#ffffff; --rec:#c2361f; --warn:#b26b00;
+  --display:"Bricolage Grotesque",system-ui,sans-serif; --body:Inter,system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#121614; --panel:#1a201d; --fg:#e6ebe7; --mut:#93a097; --line:#2b332e;
+  --accent:#3fbf95; --accent-fg:#0d1411; --rec:#ff6b52; --warn:#e0a03a; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121614; --panel:#1a201d; --fg:#e6ebe7; --mut:#93a097; --line:#2b332e;
+  --accent:#3fbf95; --accent-fg:#0d1411; --rec:#ff6b52; --warn:#e0a03a; color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--body)}
+main{max-width:980px;margin:0 auto;grid-template-columns:minmax(0,1fr);padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:16px}
+h1{font:700 26px/1.1 var(--display);margin:0;letter-spacing:-.01em}
+.sub{color:var(--mut);margin:4px 0 0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,select,input{font:inherit;color:var(--fg)}
+button{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--mut)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+#rec{background:var(--rec);border-color:var(--rec);color:#fff;font-weight:600;padding:10px 18px}
+#rec.on{background:var(--panel);color:var(--rec)}
+.field{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:14px}
+.field input[type=number]{width:70px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.field select{padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.live{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px;align-items:center}
+@media (max-width:640px){.live{grid-template-columns:1fr}}
+#chord{font:700 clamp(56px,14vw,112px)/1 var(--display);letter-spacing:-.02em;min-height:1em;word-break:break-all}
+.meta{display:flex;flex-wrap:wrap;gap:14px;color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums;margin-top:8px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .1s}
+.lbl{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+#ribbon{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;min-height:32px}
+#ribbon span{font:600 15px var(--mono);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+#ribbon span:last-child{border-color:var(--accent);color:var(--accent)}
+.cifra-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
+.state{font-size:13px;color:var(--mut)}
+.state b{color:var(--warn)} .state b.ok{color:var(--accent)}
+pre{margin:0;font:15px/1.7 var(--mono);overflow-x:auto;white-space:pre;min-height:120px}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.note{font-size:14px;color:var(--mut)}
+.note p{margin:.4em 0;max-width:72ch}
+.err{color:var(--rec);font-weight:500}
+#prog{height:4px}
+@media (prefers-reduced-motion:reduce){.bar>i{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Cifra ao vivo</h1>
+    <p class="sub">Toque ou deixe a música tocando perto do microfone. O app mostra o acorde de agora e vai montando a cifra por compasso.</p>
+  </header>
+
+  <section class="panel controls" aria-label="Controles">
+    <button id="rec" type="button">● Gravar</button>
+    <label class="field" for="file">ou
+      <input id="file" type="file" accept="audio/*,video/*">
+    </label>
+    <span class="field"><label for="bpm">BPM</label>
+      <input id="bpm" type="number" min="40" max="220" placeholder="auto">
+      <button id="tap" type="button" title="Toque no ritmo da música">Tap</button></span>
+    <label class="field" for="bpb">Compasso
+      <select id="bpb"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option></select></label>
+    <label class="field" for="perline">Compassos por linha
+      <select id="perline"><option>4</option><option>2</option><option>8</option></select></label>
+    <span class="field">Transpor
+      <button id="tdown" type="button" aria-label="Meio tom abaixo">−</button><b id="tval">0</b>
+      <button id="tup" type="button" aria-label="Meio tom acima">+</button></span>
+  </section>
+  <div class="bar" id="prog" hidden><i></i></div>
+  <div id="msg" class="err" role="alert"></div>
+
+  <section class="panel live" aria-label="Acorde atual">
+    <div>
+      <div class="lbl">Tocando agora</div>
+      <div id="chord">—</div>
+      <div class="meta"><span id="time">0:00</span><span id="tempo">— BPM</span><span id="key">Tom —</span></div>
+    </div>
+    <div>
+      <div class="lbl">Certeza do acorde</div><div class="bar"><i id="conf"></i></div>
+      <div class="lbl" style="margin-top:10px">Volume do microfone</div><div class="bar"><i id="level"></i></div>
+      <div class="lbl" style="margin-top:12px">Últimas trocas</div>
+      <div id="ribbon"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Cifra">
+    <div class="cifra-head">
+      <div><div class="lbl">Cifra montada</div><div class="state" id="state">Nada gravado ainda. Exemplo de como fica:</div></div>
+      <div class="actions">
+        <button id="copy" type="button">Copiar cifra</button>
+        <button id="dl" type="button">Baixar .txt</button>
+        <button id="dlwav" type="button" disabled>Baixar gravação .wav</button>
+      </div>
+    </div>
+    <pre id="cifra">Tom: G
+Andamento aproximado 100 BPM, compasso 4/4
+| G           | D/F#        | Em          | C           |  (2x)
+| G           | D     B7    | Em          | C           |
+| C           | G/B         | Am7   D     | Em          |</pre>
+  </section>
+
+  <section class="note">
+    <p><b>Como ler:</b> cada <code>|</code> é um compasso. O acorde aparece no tempo em que entra; um compasso só com um acorde ficou nele o compasso inteiro. Linhas iguais seguidas viram (2x).</p>
+    <p><b>Precisão:</b> ao vivo, o acorde grande aparece com cerca de meio segundo de atraso e pode piscar nas trocas rápidas. A cifra embaixo é recalculada com a gravação inteira e fica melhor; os últimos segundos ainda podem mudar. Ao parar, ela é revisada de novo. Microfone de celular, caixa de som e barulho da sala pioram o resultado. Para conferir uma música gravada, use o arquivo em vez do microfone.</p>
+    <p><b>Detecta:</b> maior, menor, 7, 7M, m7, º, m7(b5), 4 (sus) e baixo invertido. Não detecta 9ª, 11ª, 13ª nem acordes alterados.</p>
+  </section>
+</main>
+
+<script src="motor.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let ctx = null, stream = null, proc = null, src = null, eng = null, recording = false;
+  let t0 = 0, lastAnalyze = 0, transpose = 0, analysis = null, finalText = "", wakeLock = null;
+  const ribbon = [];
+  let taps = [];
+
+  const opts = () => ({
+    bpm: +$("bpm").value || undefined,
+    beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose,
+  });
+
+  function setMsg(t) { $("msg").textContent = t || ""; }
+  function fmt(s) { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+
+  function render(final) {
+    if (!eng) return;
+    const an = eng.analyze(opts());
+    if (!an) return;
+    if (an.tooShort) { $("state").textContent = "Ouvindo... a cifra aparece depois de uns 6 segundos."; return; }
+    analysis = an;
+    const c = Motor.buildCifra(an, opts());
+    finalText = c.text;
+    $("cifra").textContent = c.text;
+    $("tempo").textContent = Math.round(an.bpm) + " BPM" + ($("bpm").value ? "" : " (auto)");
+    $("key").textContent = "Tom " + c.keyName;
+    $("state").innerHTML = final
+      ? '<b class="ok">Revisada</b> com a gravação inteira.'
+      : '<b>Ao vivo</b>: os últimos segundos ainda podem mudar.';
+  }
+
+  function tick() {
+    if (!recording || !eng) return;
+    const cur = eng.current();
+    $("chord").textContent = cur.name;
+    $("conf").style.width = Math.round(cur.conf * 100) + "%";
+    const fr = eng.frames[eng.frames.length - 1];
+    if (fr) $("level").style.width = Math.min(100, Math.round(Math.sqrt(fr.rms) * 250)) + "%";
+    $("time").textContent = fmt(ctx.currentTime - t0);
+    if (cur.name !== "—" && ribbon[ribbon.length - 1] !== cur.name) {
+      ribbon.push(cur.name); if (ribbon.length > 10) ribbon.shift();
+      $("ribbon").replaceChildren(...ribbon.map(n => { const s = document.createElement("span"); s.textContent = n; return s; }));
+    }
+    const now = performance.now();
+    if (now - lastAnalyze > 1500) { lastAnalyze = now; render(false); }
+    requestAnimationFrame(tick);
+  }
+
+  async function start() {
+    setMsg("");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e) {
+      setMsg("Não consegui usar o microfone (" + e.name + "). Libere o microfone para esta página. "
+        + "Se abriu o arquivo direto do disco, rode  python servir.py  e abra o endereço que ele mostrar.");
+      return;
+    }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    eng = new Motor.Engine(ctx.sampleRate);
+    src = ctx.createMediaStreamSource(stream);
+    proc = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    proc.onaudioprocess = ev => { if (recording) eng.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    recording = true; t0 = ctx.currentTime; ribbon.length = 0; $("ribbon").replaceChildren();
+    $("rec").textContent = "■ Parar"; $("rec").classList.add("on"); $("file").disabled = true; $("dlwav").disabled = true;
+    $("cifra").textContent = ""; $("state").textContent = "Ouvindo...";
+    try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) { wakeLock = null; }
+    requestAnimationFrame(tick);
+  }
+
+  function stop() {
+    recording = false;
+    try { proc && proc.disconnect(); src && src.disconnect(); } catch (e) {}
+    stream && stream.getTracks().forEach(t => t.stop());
+    ctx && ctx.close();
+    try { wakeLock && wakeLock.release(); } catch (e) {}
+    $("rec").textContent = "● Gravar"; $("rec").classList.remove("on"); $("file").disabled = false;
+    $("dlwav").disabled = !eng;
+    render(true);
+  }
+
+  $("rec").addEventListener("click", () => recording ? stop() : start());
+
+  $("file").addEventListener("change", async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    setMsg(""); $("prog").hidden = false; const bar = $("prog").firstElementChild; bar.style.width = "0%";
+    $("state").textContent = "Lendo o arquivo...";
+    try {
+      const actx = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = await actx.decodeAudioData(await f.arrayBuffer());
+      actx.close();
+      const n = buf.length, ch = buf.numberOfChannels, x = new Float32Array(n);
+      for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / ch; }
+      eng = new Motor.Engine(buf.sampleRate, { keepRecording: false });
+      const step = buf.sampleRate * 5;
+      for (let i = 0; i < n; i += step) {
+        eng.push(x.subarray(i, Math.min(n, i + step)));
+        bar.style.width = Math.round(100 * Math.min(n, i + step) / n) + "%";
+        $("state").textContent = "Analisando " + fmt(i / buf.sampleRate) + " de " + fmt(n / buf.sampleRate) + "...";
+        await new Promise(r => setTimeout(r, 0));
+      }
+      render(true);
+      $("chord").textContent = "—"; $("time").textContent = fmt(n / buf.sampleRate);
+      $("state").innerHTML = '<b class="ok">Arquivo analisado:</b> ' + f.name.replace(/[<>&"']/g, "");
+      $("dlwav").disabled = true;
+    } catch (e) {
+      setMsg("Não consegui ler esse arquivo (" + (e.message || e.name) + "). Tente mp3, m4a, wav ou mp4.");
+    } finally { $("prog").hidden = true; ev.target.value = ""; }
+  });
+
+  for (const id of ["bpm", "bpb", "perline"]) $(id).addEventListener("change", () => render(!recording));
+  $("tup").addEventListener("click", () => { transpose = Math.min(11, transpose + 1); $("tval").textContent = (transpose > 0 ? "+" : "") + transpose; render(!recording); });
+  $("tdown").addEventListener("click", () => { transpose = Math.max(-11, transpose - 1); $("tval").textContent = (transpose > 0 ? "+" : "") + transpose; render(!recording); });
+  $("tap").addEventListener("click", () => {
+    const now = performance.now(); taps = taps.filter(t => now - t < 4000); taps.push(now);
+    if (taps.length >= 3) {
+      const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+      $("bpm").value = Math.round(60000 / d); render(!recording);
+    }
+  });
+
+  $("copy").addEventListener("click", async () => {
+    const t = $("cifra").textContent;
+    try { await navigator.clipboard.writeText(t); $("copy").textContent = "Copiada"; setTimeout(() => $("copy").textContent = "Copiar cifra", 1500); }
+    catch (e) { const r = document.createRange(); r.selectNodeContents($("cifra")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  });
+  function save(blob, name) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  $("dl").addEventListener("click", () => save(new Blob([$("cifra").textContent], { type: "text/plain;charset=utf-8" }), "cifra-" + stamp() + ".txt"));
+  $("dlwav").addEventListener("click", () => eng && save(new Blob([eng.wav()], { type: "audio/wav" }), "gravacao-" + stamp() + ".wav"));
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  window.__app = { get eng() { return eng; }, get text() { return $("cifra").textContent; }, render };
+})();
+</script>
+</body>
+</html>

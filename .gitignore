@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+musicas/
+testes/
+*.wav
+*.mp3
+*.m4a
+*.mp4
+*_comparacao.html
+.vercel/
