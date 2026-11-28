@@ -28,19 +28,60 @@ class Falha(Exception):
         self.codigo, self.msg, self.status = codigo, msg, status
 
 
+def _get(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": UA_PC, "Accept-Language": "pt-BR,en;q=0.8"})
+    r = urllib.request.urlopen(req, timeout=timeout)
+    return r.geturl(), r.read().decode("utf-8", "ignore")
+
+
 def spotify_busca(url):
-    """título e artista pela página pública da faixa (og:title / og:description)"""
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "pt-BR,en;q=0.8"})
+    """'artista música' de um link de faixa do Spotify (open.spotify.com, /intl-pt/, ?si=, spotify.link)"""
+    erros = []
+    m = re.search(r"/track/([A-Za-z0-9]{22})", url)
+    if not m:  # link curto do app (spotify.link / spotify.app.link): segue o redirecionamento
+        try:
+            final, html = _get(url)
+            m = re.search(r"/track/([A-Za-z0-9]{22})", final) or re.search(r"open\.spotify\.com/track/([A-Za-z0-9]{22})", html)
+        except Exception as e:
+            erros.append("curto: " + str(e)[:80])
+    if not m:
+        f = Falha("spotify", "Use o link de uma música do Spotify (não de playlist, álbum ou artista).")
+        f.detalhe = "; ".join(erros)
+        raise f
+    tid = m.group(1)
+    titulo = artista = ""
+    # 1) página do player embutido: traz nome e artistas em JSON
     try:
-        html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
-    except Exception:
-        raise Falha("spotify", "Não consegui abrir esse link do Spotify.")
-    t = re.search(r'<meta property="og:title" content="([^"]+)"', html)
-    d = re.search(r'<meta property="og:description" content="([^"]+)"', html)
-    titulo = t.group(1) if t else ""
-    artista = d.group(1).split("·")[0].strip() if d else ""
+        _, html = _get(f"https://open.spotify.com/embed/track/{tid}")
+        t = re.search(r'"type":"track","name":"((?:[^"\\]|\\.)*)"', html) or re.search(r'"name":"((?:[^"\\]|\\.)*)","uri":"spotify:track:', html)
+        a = re.search(r'"artists":\[\{[^\]]*?"name":"((?:[^"\\]|\\.)*)"', html)
+        if t:
+            titulo = json.loads('"' + t.group(1) + '"')
+        if a:
+            artista = json.loads('"' + a.group(1) + '"')
+    except Exception as e:
+        erros.append("embed: " + str(e)[:80])
+    # 2) oEmbed oficial: pelo menos o título
     if not titulo:
-        raise Falha("spotify", "Esse link do Spotify não é de uma música.")
+        try:
+            _, txt = _get("https://open.spotify.com/oembed?url=" + quote(f"https://open.spotify.com/track/{tid}", safe=""))
+            titulo = json.loads(txt).get("title", "")
+        except Exception as e:
+            erros.append("oembed: " + str(e)[:80])
+    # 3) página pública da faixa (og:title / og:description)
+    if not titulo or not artista:
+        try:
+            _, html = _get(f"https://open.spotify.com/track/{tid}")
+            t = re.search(r'<meta property="og:title" content="([^"]+)"', html)
+            d = re.search(r'<meta property="og:description" content="([^"]+)"', html)
+            titulo = titulo or (t.group(1) if t else "")
+            artista = artista or (d.group(1).split("·")[0].strip() if d else "")
+        except Exception as e:
+            erros.append("pagina: " + str(e)[:80])
+    if not titulo:
+        f = Falha("spotify", "Não consegui ler o nome dessa música no Spotify.", 502)
+        f.detalhe = "; ".join(erros)
+        raise f
     return f"{artista} {titulo}".strip()
 
 
@@ -69,9 +110,7 @@ def alvo(u):
     if not re.match(r"https?://", u):
         return busca_ou_ytsearch(u), u  # texto livre: busca no YouTube
     host = urlparse(u).netloc.lower()
-    if "spotify.com" in host:
-        if "/track/" not in u:
-            raise Falha("spotify", "Use o link de uma música do Spotify (não de playlist ou álbum).")
+    if "spotify." in host or host.endswith("spoti.fi"):
         q = spotify_busca(u)
         return busca_ou_ytsearch(q), q
     if any(h in host for h in ("youtube.com", "youtu.be", "music.youtube.com")):
@@ -152,6 +191,11 @@ class handler(BaseHTTPRequestHandler):
         q = parse_qs(urlparse(self.path).query)
         u = (q.get("u") or [""])[0]
         so_info = (q.get("info") or ["0"])[0] == "1"
+        if (q.get("nome") or ["0"])[0] == "1":  # só descobre o nome (teste do Spotify)
+            try:
+                return self._json(200, {"busca": spotify_busca(u)})
+            except Falha as f:
+                return self._json(f.status, {"erro": f.msg, "codigo": f.codigo, "detalhe": getattr(f, "detalhe", "")})
         try:
             data, meta = baixar(u, so_info)
         except Falha as f:
