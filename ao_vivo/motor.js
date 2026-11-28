@@ -216,11 +216,12 @@
       return a;
     }
 
-    viterbi() {
+    viterbi(bias = null) {
       const F = this.frames, T = F.length;
       if (!T) return [];
       const lp = Math.log(this.pSelf), lq = Math.log((1 - this.pSelf) / (NS - 1));
-      let v = Float64Array.from(F[0].s, x => this.beta * x);
+      const bz = bias || new Float64Array(NS);
+      let v = Float64Array.from(F[0].s, (x, j) => this.beta * (x - bz[j]));
       const stay = []; const garg = new Int32Array(T);
       for (let t = 1; t < T; t++) {
         let ga = 0; for (let j = 1; j < NS; j++) if (v[j] > v[ga]) ga = j;
@@ -229,7 +230,7 @@
         for (let j = 0; j < NS; j++) {
           const a = v[j] + lp, bb = v[ga] + lq;
           if (a >= bb) { nv[j] = a; st[j] = 1; } else { nv[j] = bb; }
-          nv[j] += this.beta * F[t].s[j];
+          nv[j] += this.beta * (F[t].s[j] - bz[j]);
         }
         stay[t] = st; v = nv;
       }
@@ -286,18 +287,9 @@
       return out;
     }
 
-    /** análise completa (não causal): mais precisa que o display ao vivo */
-    analyze(opts = {}) {
+    /** um acorde por tempo, a partir do caminho do Viterbi */
+    _perBeat(path, beats, bpm) {
       const F = this.frames;
-      if (F.length < 4) return null;
-      this._retune();
-      const path = this.viterbi();
-      let bpm = opts.bpm, tconf = 1;
-      if (!bpm) { const te = this.tempo(); if (!te) return { tooShort: true }; bpm = te.bpm; tconf = te.conf; }
-      let beats = this.beats(bpm);
-      const dur = this.total / this.sr;
-      if (beats.length < 4) { beats = []; for (let t = 0; t < dur; t += 60 / bpm) beats.push(t); }
-      // um acorde por tempo
       const perBeat = [];
       let fi = 0;
       for (let i = 0; i < beats.length; i++) {
@@ -325,10 +317,27 @@
         }
         i = j + 1;
       }
+      return perBeat;
+    }
+
+    /** análise completa (não causal): mais precisa que o display ao vivo */
+    analyze(opts = {}) {
+      const F = this.frames;
+      if (F.length < 4) return null;
+      this._retune();
+      const path = this.viterbi();
+      let bpm = opts.bpm, tconf = 1;
+      if (!bpm) { const te = this.tempo(); if (!te) return { tooShort: true }; bpm = te.bpm; tconf = te.conf; }
+      let beats = this.beats(bpm);
+      const dur = this.total / this.sr;
+      if (beats.length < 4) { beats = []; for (let t = 0; t < dur; t += 60 / bpm) beats.push(t); }
+      let perBeat = this._perBeat(path, beats, bpm);
       // tom provável (Krumhansl) a partir das notas dos acordes
       const prof = new Float64Array(12);
       for (const pb of perBeat) if (pb.L !== N_STATE) for (const pc of TONES[pb.L]) prof[pc] += pc === LABELS[pb.L].root ? 1.5 : 1;
       const key = estimateKey(prof);
+      // segunda passada: acordes fora do campo harmônico do tom precisam de mais evidência
+      if (opts.keyPrior > 0) perBeat = this._perBeat(this.viterbi(keyBias(key, opts.keyPrior)), beats, bpm);
       return { bpm, tempoConf: tconf, beats, perBeat, key, duration: dur, tuningCents: Math.round(this.tuning * 100) };
     }
 
@@ -353,6 +362,17 @@
     }
     return best;
   }
+  /** penalidade por acorde: 0 para notas da escala do tom, `pen` para quem sai dela.
+   *  Tom menor aceita a sensível (V maior), como em qualquer cifra popular. */
+  function keyBias(key, pen) {
+    const sc = new Set((key.minor ? [0, 2, 3, 5, 7, 8, 10, 11] : [0, 2, 4, 5, 7, 9, 11]).map(i => (key.r + i) % 12));
+    const b = new Float64Array(NS);
+    for (let j = 0; j < N_STATE; j++) {
+      let out = 0; for (const pc of TONES[j]) if (!sc.has(pc)) out++;
+      b[j] = out ? pen * (out > 1 ? 1.5 : 1) : 0;
+    }
+    return b;
+  }
   const FLAT_KEYS_MAJ = new Set([5, 10, 3, 8, 1]);     // F Bb Eb Ab Db
   const FLAT_KEYS_MIN = new Set([2, 7, 0, 5, 10]);     // Dm Gm Cm Fm Bbm
   function namesForKey(key, shift = 0) {
@@ -371,6 +391,12 @@
       : chordName((LABELS[pb.L].root + shift + 12) % 12, simple ? SIMPLE_Q[LABELS[pb.L].q] : LABELS[pb.L].q,
           simple || pb.bassPc == null ? -1 : (pb.bassPc + shift + 12) % 12, names));
     if (simple) {
+      // buraco curto sem acorde no meio da música (até 2 compassos) = o acorde continua
+      for (let i = 1; i < lab.length; i++) if (lab[i] === "N" && lab[i - 1] !== "N") {
+        let j = i; while (j < lab.length && lab[j] === "N") j++;
+        if (j < lab.length && j - i <= 2 * bpb) for (let k = i; k < j; k++) lab[k] = lab[i - 1];
+        i = j;
+      }
       // cifra tocável: acorde que dura só 1 tempo entre dois outros vira continuação do anterior
       for (let pass = 0; pass < 2; pass++)
         for (let i = 1; i < lab.length - 1; i++)
@@ -444,6 +470,6 @@
     return buf;
   }
 
-  const API = { Engine, buildCifra, LABELS, N_STATE, chordName, PC_MIX };
+  const API = { Engine, buildCifra, LABELS, N_STATE, chordName, PC_MIX, keyBias };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.Motor = API;
 })(typeof window !== "undefined" ? window : globalThis);

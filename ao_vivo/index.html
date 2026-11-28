@@ -276,7 +276,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
   let view = "tiles";
   try { if (localStorage.getItem("cv-view") === "text") view = "text"; } catch (e) {}
 
-  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose, simple: $("detail").value === "simple" });
+  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose, simple: $("detail").value === "simple", keyPrior: $("detail").value === "simple" ? 0.05 : 0 });
   const setMsg = t => { $("msg").textContent = t || ""; };
   const fmt = s => { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
   const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
