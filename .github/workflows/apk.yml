@@ -1,13 +1,16 @@
 name: APK Android
 
-# Gera o APK do app (pasta ao_vivo) com Capacitor e publica num Release do GitHub.
+# Gera o APK com Capacitor e publica num Release do GitHub.
+# O APK abre o site https://cifra-ao-vivo.vercel.app (server.url), então toda melhoria
+# publicada na Vercel chega sozinha ao app instalado; só é preciso gerar APK novo
+# quando mudar algo do Android (permissões, ícone, nome).
 # Link fixo para baixar a versão mais nova:
 #   https://github.com/Quintanilha09/Descobridor-de-notas/releases/latest/download/cifra-ao-vivo.apk
 on:
   workflow_dispatch:
   push:
     branches: [main, visual-ladrilho]
-    paths: ["ao_vivo/**", ".github/workflows/apk.yml"]
+    paths: [".github/workflows/apk.yml"]
 
 permissions:
   contents: write
@@ -39,6 +42,7 @@ jobs:
           npm i --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           cat > capacitor.config.json <<'JSON'
           { "appId": "br.quintanilha.cifraaovivo", "appName": "Cifra ao vivo", "webDir": "www",
+            "server": { "url": "https://cifra-ao-vivo.vercel.app", "androidScheme": "https" },
             "android": { "backgroundColor": "#e9edf4" } }
           JSON
           npx cap add android
