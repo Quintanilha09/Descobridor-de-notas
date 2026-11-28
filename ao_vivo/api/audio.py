@@ -109,7 +109,9 @@ def baixar(u, so_info=False):
     except Exception as e:  # yt-dlp: bloqueio, vídeo privado, etc.
         txt = str(e)
         if re.search(r"bot|Sign in|429|403|confirm", txt, re.I):
-            raise Falha("bloqueado", "O YouTube bloqueou o download pelo servidor.", 503)
+            f = Falha("bloqueado", "O YouTube bloqueou o download pelo servidor.", 503)
+            f.detalhe = (alvo_url + " | " + txt)[:300]
+            raise f
         if re.search(r"private|unavailable|removed", txt, re.I):
             raise Falha("indisponivel", "Esse vídeo está privado ou indisponível.")
         f = Falha("falha", "Não consegui baixar esse áudio.", 502)
