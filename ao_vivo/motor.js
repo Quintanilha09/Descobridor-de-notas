@@ -13,6 +13,8 @@
   const QUAL = { maj: [0, 4, 7], min: [0, 3, 7], "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10],
     dim: [0, 3, 6], hdim: [0, 3, 6, 10], sus4: [0, 5, 7] };
   const SUF = { maj: "", min: "m", "7": "7", maj7: "7M", m7: "m7", dim: "º", hdim: "m7(b5)", sus4: "4" };
+  // versão simples: só maior, menor, diminuto e sus
+  const SIMPLE_Q = { maj: "maj", min: "min", "7": "maj", maj7: "maj", m7: "min", dim: "dim", hdim: "dim", sus4: "sus4" };
   const BIAS = { maj: 0, min: 0, "7": 0.035, m7: 0.035, maj7: 0.04, dim: 0.06, hdim: 0.06, sus4: 0.06 };
 
   const LABELS = [], TPL = [], TONES = [];
@@ -64,14 +66,12 @@
       this.win = new Float64Array(this.N);
       for (let i = 0; i < this.N; i++) this.win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / this.N);
       this.re = new Float64Array(this.N); this.im = new Float64Array(this.N);
-      // mapa bin -> nota
-      this.binPc = new Int8Array(this.N / 2).fill(-1); this.binBass = new Int8Array(this.N / 2).fill(-1);
-      for (let k = 1; k < this.N / 2; k++) {
-        const f = k * sr / this.N;
-        const pc = ((Math.round(12 * Math.log2(f / 440) + 69) % 12) + 12) % 12;
-        if (f >= 80 && f <= 2000) this.binPc[k] = pc;
-        if (f >= 38 && f <= 170) this.binBass[k] = pc;
-      }
+      // faixas de frequência: notas (80–2000 Hz) e grave (38–170 Hz)
+      this.kLo = Math.ceil(80 * this.N / sr); this.kHi = Math.floor(2000 * this.N / sr);
+      this.kBassLo = Math.ceil(38 * this.N / sr); this.kBassHi = Math.floor(170 * this.N / sr);
+      // afinação: gravações fora de A=440 (até meio semitom) trocam acordes vizinhos (F#m <-> Gm).
+      // Guardamos o croma em passos de 10 cents e só dobramos em 12 notas com a afinação estimada.
+      this.tunX = 0; this.tunY = 0; this.tuning = 0; // em semitons, -0,5..0,5
       this.ring = new Float32Array(this.N); this.ringFill = 0; this.sinceHop = 0; this.total = 0;
       this.frames = [];       // {t, chroma, bass, rms, s(Float32Array NS)}
       this.onset = [];        // envelope a cada 512 amostras
@@ -111,26 +111,57 @@
       for (let i = 0; i < N; i++) { const v = this.ring[(start + i) % N]; rms += v * v; re[i] = v * this.win[i]; im[i] = 0; }
       rms = Math.sqrt(rms / N);
       this.fft(re, im);
-      const c = new Float64Array(12), b = new Float64Array(12);
+      const fine = new Float32Array(120), fineB = new Float32Array(120);
       const mag = new Float64Array(N / 2);
       for (let k = 1; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
-      for (let k = 2; k < N / 2 - 1; k++) {
-        if (mag[k] < mag[k - 1] || mag[k] < mag[k + 1]) continue; // só picos
+      let tx = 0, ty = 0, tm = 0;
+      for (let k = Math.max(2, this.kBassLo); k <= this.kHi; k++) {
         const v = mag[k];
-        if (this.binPc[k] >= 0) c[this.binPc[k]] += v;
-        if (this.binBass[k] >= 0) b[this.binBass[k]] += v;
+        if (v < mag[k - 1] || v < mag[k + 1]) continue; // só picos
+        // posição exata do pico (interpolação parabólica)
+        const a = mag[k - 1], c0 = mag[k + 1], den = a - 2 * v + c0;
+        const d = den < 0 ? 0.5 * (a - c0) / den : 0;
+        const f = (k + d) * this.sr / N;
+        const m = 12 * Math.log2(f / 440) + 69;
+        const fb = ((Math.round(m * 10) % 120) + 120) % 120;
+        if (k >= this.kLo) {
+          fine[fb] += v;
+          const ang = 2 * Math.PI * (m - Math.round(m)); tx += v * Math.cos(ang); ty += v * Math.sin(ang); tm += v;
+        }
+        if (k <= this.kBassHi) fineB[fb] += v;
       }
-      // compressão logarítmica relativa
-      let cm = 0; for (let i = 0; i < 12; i++) cm = Math.max(cm, c[i]);
-      for (let i = 0; i < 12; i++) c[i] = Math.log1p(30 * c[i] / (cm + 1e-12));
+      // estimativa de afinação acumulada (média circular dos desvios, ponderada pela energia)
+      this.tunX += tx / (tm + 1e-12) * rms; this.tunY += ty / (tm + 1e-12) * rms;
+      this.tuning = Math.atan2(this.tunY, this.tunX) / (2 * Math.PI);
+      const c = this._fold(fine), b = this._fold(fineB, true);
       this.rmsRef = Math.max(this.rmsRef * 0.999, rms);
       const s = this._scores(c, rms);
       const t = (this.ringFill - N / 2) / this.sr;
-      this.frames.push({ t, chroma: Float32Array.from(c), bass: Float32Array.from(b), rms, s });
+      this.frames.push({ t, fine, fineB, bass: Float32Array.from(b), rms, s, tun: this.tuning });
       this._liveStep(s);
     }
 
-    _scores(c, rms) {
+    /** croma de 120 passos (10 cents) -> 12 notas, corrigindo a afinação */
+    _fold(fine, raw = false, tun = this.tuning) {
+      const c = new Float64Array(12), sh = Math.round(tun * 10);
+      for (let i = 0; i < 120; i++) { if (!fine[i]) continue; c[(((Math.round((i - sh) / 10)) % 12) + 12) % 12] += fine[i]; }
+      if (raw) return c;
+      let cm = 0; for (let i = 0; i < 12; i++) cm = Math.max(cm, c[i]);
+      for (let i = 0; i < 12; i++) c[i] = Math.log1p(30 * c[i] / (cm + 1e-12));
+      return c;
+    }
+
+    /** refaz notas e pontuações com a afinação final (a estimativa melhora com o tempo) */
+    _retune() {
+      for (const F of this.frames) {
+        if (Math.abs(F.tun - this.tuning) < 0.03) continue;
+        F.s = this._scores(this._fold(F.fine), F.rms, true);
+        F.bass = Float32Array.from(this._fold(F.fineB, true));
+        F.tun = this.tuning;
+      }
+    }
+
+    _scores(c, rms, noRef) {
       let n = 0, m = 0;
       for (let i = 0; i < 12; i++) { n += c[i] * c[i]; m += c[i]; }
       n = Math.sqrt(n) + 1e-9; m = m / 12 / n;
@@ -164,7 +195,7 @@
     }
 
     /** acorde atual (baixa latência), para o display grande */
-    current(names = PC_MIX) {
+    current(names = PC_MIX, simple = false) {
       const L = this.liveLabel;
       if (L === N_STATE || !this.frames.length) return { name: "—", conf: 0 };
       const { root, q } = LABELS[L];
@@ -173,6 +204,7 @@
       const bass = this._bassOf(b, L, 0.4);
       const sv = this.frames[this.frames.length - 1].s;
       const sorted = Array.from(sv.slice(0, N_STATE)).sort((x, y) => y - x);
+      if (simple) return { name: chordName(root, SIMPLE_Q[q], -1, names), conf: Math.max(0, Math.min(1, (Array.from(this.frames[this.frames.length - 1].s.slice(0, N_STATE)).sort((x, y) => y - x).slice(0, 2).reduce((a, b) => a - b)) * 10)) };
       return { name: chordName(root, q, bass, names), conf: Math.max(0, Math.min(1, (sorted[0] - sorted[1]) * 10)) };
     }
 
@@ -258,6 +290,7 @@
     analyze(opts = {}) {
       const F = this.frames;
       if (F.length < 4) return null;
+      this._retune();
       const path = this.viterbi();
       let bpm = opts.bpm, tconf = 1;
       if (!bpm) { const te = this.tempo(); if (!te) return { tooShort: true }; bpm = te.bpm; tconf = te.conf; }
@@ -296,7 +329,7 @@
       const prof = new Float64Array(12);
       for (const pb of perBeat) if (pb.L !== N_STATE) for (const pc of TONES[pb.L]) prof[pc] += pc === LABELS[pb.L].root ? 1.5 : 1;
       const key = estimateKey(prof);
-      return { bpm, tempoConf: tconf, beats, perBeat, key, duration: dur };
+      return { bpm, tempoConf: tconf, beats, perBeat, key, duration: dur, tuningCents: Math.round(this.tuning * 100) };
     }
 
     wav() { return encodeWav(this.rec, this.recRate); }
@@ -333,8 +366,16 @@
   function buildCifra(an, opts = {}) {
     const bpb = opts.beatsPerBar || 4, perLine = opts.barsPerLine || 4, shift = opts.transpose || 0;
     const names = namesForKey(an.key, shift);
+    const simple = !!opts.simple;
     const lab = an.perBeat.map(pb => pb.L === N_STATE ? "N"
-      : chordName((LABELS[pb.L].root + shift) % 12, LABELS[pb.L].q, pb.bassPc == null ? -1 : (pb.bassPc + shift) % 12, names));
+      : chordName((LABELS[pb.L].root + shift + 12) % 12, simple ? SIMPLE_Q[LABELS[pb.L].q] : LABELS[pb.L].q,
+          simple || pb.bassPc == null ? -1 : (pb.bassPc + shift + 12) % 12, names));
+    if (simple) {
+      // cifra tocável: acorde que dura só 1 tempo entre dois outros vira continuação do anterior
+      for (let pass = 0; pass < 2; pass++)
+        for (let i = 1; i < lab.length - 1; i++)
+          if (lab[i] !== lab[i - 1] && lab[i] !== lab[i + 1] && lab[i - 1] !== "N") lab[i] = lab[i - 1];
+    }
     // corta silêncio no começo/fim
     let a = 0, z = lab.length - 1;
     while (a < lab.length && lab[a] === "N") a++;

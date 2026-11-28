@@ -226,6 +226,8 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
         <span class="ctl"><input id="bpm" type="number" inputmode="numeric" min="40" max="220" placeholder="Automático"><button id="tap" class="btn" type="button" title="Toque no ritmo da música">Tap</button></span></label>
       <label class="field">Compasso
         <span class="ctl"><select id="bpb"><option value="4">4/4</option><option value="3">3/4 (valsa)</option><option value="2">2/4</option></select></span></label>
+      <label class="field">Detalhe da cifra
+        <span class="ctl"><select id="detail"><option value="simple">Simples, para tocar</option><option value="full">Completa: 7ª e baixo</option></select></span></label>
       <label class="field">Compassos por linha
         <span class="ctl"><select id="perline"><option>4</option><option>2</option><option>8</option></select></span></label>
       <div class="field">Transpor
@@ -253,7 +255,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
 
   <section class="notes" aria-label="Sobre a precisão">
     <p><b>Precisão.</b> O acorde grande chega com cerca de meio segundo de atraso. A cifra é recalculada com tudo que já foi ouvido e revisada de novo quando você para. Microfone de celular e eco da sala pioram o resultado; para conferir uma gravação, abra o arquivo.</p>
-    <p><b>Reconhece</b> maior, menor, 7, 7M, m7, º, m7(b5), 4 (sus) e baixo invertido. Não reconhece 9ª, 11ª, 13ª nem acordes alterados. O áudio não sai do aparelho.</p>
+    <p><b>Reconhece</b> maior, menor, 7, 7M, m7, º, m7(b5), 4 (sus) e baixo invertido (no modo Completa). O modo Simples mostra só maior, menor, º e 4 e junta trocas de 1 tempo, para dar uma cifra tocável. Gravações fora do Lá 440 são corrigidas sozinhas. Não reconhece 9ª, 11ª, 13ª nem acordes alterados. O áudio não sai do aparelho.</p>
   </section>
 </main>
 
@@ -274,7 +276,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
   let view = "tiles";
   try { if (localStorage.getItem("cv-view") === "text") view = "text"; } catch (e) {}
 
-  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose });
+  const opts = () => ({ bpm: +$("bpm").value || undefined, beatsPerBar: +$("bpb").value, barsPerLine: +$("perline").value, transpose, simple: $("detail").value === "simple" });
   const setMsg = t => { $("msg").textContent = t || ""; };
   const fmt = s => { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
   const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -332,7 +334,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
   function summary() {
     const b = $("bpm").value ? $("bpm").value + " BPM" : "BPM automático";
     const t = transpose ? (transpose > 0 ? "+" : "") + transpose + " semitons" : "tom original";
-    $("adjsum").textContent = b.replace("BPM automático", "BPM auto") + " · " + $("bpb").value + "/4 · " + t;
+    $("adjsum").textContent = ($("detail").value === "simple" ? "Simples" : "Completa") + " · " + b.replace("BPM automático", "BPM auto") + " · " + $("bpb").value + "/4 · " + t;
     $("fbpb").textContent = $("bpb").value + "/4";
     $("beats").replaceChildren(...Array.from({ length: +$("bpb").value }, () => document.createElement("span")));
   }
@@ -350,7 +352,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
     live = final || !n ? null : { filled: c.bars[n - 1].filter(Boolean).length, at: performance.now(), beat: 60 / an.bpm };
     $("nbars").textContent = n;
     $("tempo").textContent = Math.round(an.bpm) + ($("bpm").value ? "" : "");
-    $("key").textContent = "Tom " + c.keyName;
+    $("key").textContent = "Tom " + c.keyName + (Math.abs(an.tuningCents) >= 10 ? " · afinação " + (an.tuningCents > 0 ? "+" : "−") + Math.abs(an.tuningCents) + " cents" : "");
     $("state").innerHTML = final ? '<b class="ok">Revisada</b> com a gravação inteira.' : "<b>Ao vivo.</b> Os últimos compassos ainda podem mudar.";
   }
 
@@ -365,7 +367,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
 
   function tick() {
     if (!recording || !eng) return;
-    const cur = eng.current();
+    const cur = eng.current(undefined, opts().simple);
     showChord(cur.name);
     $("conf").style.width = Math.round(cur.conf * 100) + "%";
     const fr = eng.frames[eng.frames.length - 1];
@@ -463,7 +465,7 @@ details.adj[open] summary svg.chev{transform:rotate(180deg)}
     } finally { $("prog").hidden = true; ev.target.value = ""; $("stt").textContent = "Parado"; }
   });
 
-  for (const id of ["bpm", "bpb", "perline"]) $(id).addEventListener("change", () => { summary(); eng ? render(!recording) : sample(); });
+  for (const id of ["bpm", "bpb", "perline", "detail"]) $(id).addEventListener("change", () => { summary(); eng ? render(!recording) : sample(); });
   const tset = d => { transpose = Math.max(-11, Math.min(11, transpose + d)); $("tval").textContent = (transpose > 0 ? "+" : "") + transpose; summary(); if (eng) render(!recording); };
   $("tup").addEventListener("click", () => tset(1));
   $("tdown").addEventListener("click", () => tset(-1));
