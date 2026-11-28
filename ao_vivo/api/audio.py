@@ -18,6 +18,7 @@ import yt_dlp
 
 MAX_BYTES = 4_300_000      # limite de resposta da Vercel é 4,5 MB
 MAX_SECONDS = 12 * 60
+UA_PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Mobile Safari/537.36"
 
 
@@ -46,13 +47,14 @@ def spotify_busca(url):
 def busca_youtube(q):
     """primeiro vídeo da busca do YouTube, lendo a página de resultados (mais estável que a busca do yt-dlp em datacenter)"""
     url = "https://www.youtube.com/results?hl=pt&gl=BR&search_query=" + quote(q)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "pt-BR,en;q=0.8",
+    req = urllib.request.Request(url, headers={"User-Agent": UA_PC, "Accept-Language": "pt-BR,en;q=0.8",
                                                "Cookie": "CONSENT=YES+1; SOCS=CAI"})
     try:
         html = urllib.request.urlopen(req, timeout=12).read().decode("utf-8", "ignore")
     except Exception:
         return None
-    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html) or re.search(r'"videoId":"([\w-]{11})"', html)
+    m = (re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html) or re.search(r'"videoId":"([\w-]{11})"', html)
+         or re.search(r'videoId\\x22:\\x22([\w-]{11})', html))
     return "https://www.youtube.com/watch?v=" + m.group(1) if m else None
 
 
@@ -147,16 +149,6 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         q = parse_qs(urlparse(self.path).query)
         u = (q.get("u") or [""])[0]
-        if (q.get("diag") or ["0"])[0] == "1":  # diagnóstico da busca
-            url = "https://www.youtube.com/results?hl=pt&gl=BR&search_query=" + quote(u)
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Cookie": "CONSENT=YES+1; SOCS=CAI"})
-            try:
-                r = urllib.request.urlopen(req, timeout=12)
-                h = r.read().decode("utf-8", "ignore")
-                return self._json(200, {"url": r.geturl(), "len": len(h), "ids": re.findall(r'"videoId":"([\w-]{11})"', h)[:5],
-                                        "contentIds": re.findall(r'"contentId":"([\w-]{11})"', h)[:5], "inicio": h[:300]})
-            except Exception as e:
-                return self._json(200, {"erro": str(e)[:300]})
         so_info = (q.get("info") or ["0"])[0] == "1"
         try:
             data, meta = baixar(u, so_info)
